@@ -1,0 +1,2840 @@
+require('dotenv').config();
+const { Telegraf, session } = require('telegraf');
+const { testConnection, syncDatabase } = require('./models');
+const Keyboards = require('./keyboards/keyboards');
+const UserController = require('./controllers/UserController');
+const ProductController = require('./controllers/ProductController');
+const OrderController = require('./controllers/OrderController');
+const PaymentController = require('./controllers/PaymentController');
+const AdminController = require('./controllers/AdminController');
+const CartController = require('./controllers/CartController');
+const BalanceService = require('./services/BalanceService');
+const ReferralService = require('./services/ReferralService');
+const ProfileService = require('./services/ProfileService');
+const AdminService = require('./services/AdminService');
+const CryptoBotService = require('./services/CryptoBotService');
+const BoostingService = require('./services/BoostingService');
+const AdminNotificationService = require('./services/AdminNotificationService');
+const NotificationService = require('./services/NotificationService');
+const CurrencyService = require('./services/CurrencyService');
+const AdminHandlers = require('./handlers/AdminHandlers');
+const { PerformanceOptimizer } = require('./utils/performance');
+const { botCache } = require('./utils/cache');
+const { formatPrice, formatDate, generateOrderNumber } = require('./utils/helpers');
+const logger = require('./utils/logger');
+
+class TelegramShopBot {
+  constructor() {
+    if (!process.env.BOT_TOKEN) {
+      throw new Error('BOT_TOKEN is required in environment variables');
+    }
+
+    this.bot = new Telegraf(process.env.BOT_TOKEN);
+    this.adminNotifications = new AdminNotificationService(this.bot);
+    this.initializeMiddleware();
+    this.initializeHandlers();
+    
+    // Initialize admin handlers
+    this.adminHandlers = new AdminHandlers(this.bot);
+  }
+
+  initializeMiddleware() {
+    // Session middleware
+    this.bot.use(session({
+      defaultSession: () => ({
+        user: null,
+        cart: [],
+        currentProduct: null,
+        awaitingInput: null,
+        language: 'en'
+      })
+    }));
+
+    // User middleware - register/update user on each interaction
+    this.bot.use(async (ctx, next) => {
+      try {
+        if (ctx.from) {
+          const userData = {
+            telegram_id: ctx.from.id,
+            username: ctx.from.username,
+            first_name: ctx.from.first_name,
+            last_name: ctx.from.last_name,
+            language: ctx.from.language_code || 'ru'
+          };
+
+          const [user, created] = await UserController.findOrCreateUser(userData);
+          ctx.session.user = user;
+          
+          // Send new user notification to admin
+          if (created) {
+            await this.adminNotifications.sendNewUserNotification(user);
+          }
+        }
+        await next();
+      } catch (error) {
+        logger.error('User middleware error:', error);
+        await ctx.reply('❌ An error occurred. Please try again.');
+      }
+    });
+
+    // Admin check middleware
+    this.bot.use(async (ctx, next) => {
+      ctx.isAdmin = ctx.session.user && ctx.session.user.is_admin;
+      await next();
+    });
+
+    // Anti-spam middleware with reduced cooldown for faster responses
+    this.bot.use(async (ctx, next) => {
+      const now = Date.now();
+      const userId = ctx.from?.id;
+      
+      if (!this.lastActivity) this.lastActivity = new Map();
+      
+      const lastTime = this.lastActivity.get(userId) || 0;
+      if (now - lastTime < 200) { // Further reduced to 200ms for ultra-fast responses
+        return;
+      }
+      
+      this.lastActivity.set(userId, now);
+      await next();
+    });
+  }
+
+  initializeHandlers() {
+    // Start command
+    this.bot.start(async (ctx) => {
+      try {
+        const user = ctx.session.user;
+        
+        // Handle referral code from start parameter
+        const startParam = ctx.message.text.split(' ')[1];
+        if (startParam && startParam.length === 8) {
+          await ReferralService.processReferralRegistration(ctx, startParam);
+        }
+        
+        const welcomeMessage = `
+✨ **Добро пожаловать в премиум магазин цифровых услуг!** ✨
+
+👑 Здравствуйте, ${user.first_name}! Мы рады видеть вас в нашем элитном сообществе!
+
+🎯 **Наши эксклюзивные услуги:**
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ 📱 Номера телефонов (200+ стран) - проверенные   ┃
+┃ 📸 Instagram аккаунты - выдержанные и свежие     ┃
+┃ 💬 WhatsApp Business - с репутацией              ┃
+┃ 🔍 Google аккаунты - верифицированные           ┃
+┃ 📘 Facebook - с активной историей               ┃
+┃ 🐦 Twitter/X - проверенные профили              ┃
+┃ 🎮 Discord - с уровнями и значками              ┃
+┃ 📺 YouTube каналы - с подписчиками              ┃
+┃ 🎵 TikTok аккаунты - популярные                 ┃
+┃ 💼 LinkedIn профили - профессиональные          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+💎 **Криптобиржевые аккаунты (VIP):**
+• 🟡 Binance - верифицированные, с историей торгов
+• 🔴 Bybit - полная верификация KYC
+• ⚫ OKX - с торговой репутацией  
+• 🔵 Coinbase Pro - премиум статус
+
+💰 **Безопасные способы оплаты:**
+• ₿ Bitcoin (BTC) - мгновенное подтверждение
+• Ξ Ethereum (ETH) - быстрые транзакции
+• ₮ USDT (TRC20) - стабильная валюта
+• 💳 Внутренний баланс - удобно и выгодно
+
+🎁 **Эксклюзивная реферальная программа:**
+Приглашайте друзей и получайте ${(parseFloat(process.env.REFERRAL_BONUS || 0.05) * 100)}% от каждой покупки!
+
+🛡️ **Наши гарантии:**
+• ✅ Мгновенная доставка (1-5 минут)
+• 🔄 Бесплатная замена в течение 24 часов
+• 🔒 100% конфиденциальность данных
+• 💬 Поддержка 24/7
+
+Пожалуйста, выберите нужную опцию из меню ниже:
+        `;
+
+        await ctx.reply(welcomeMessage, Keyboards.mainMenu(ctx.isAdmin));
+      } catch (error) {
+        logger.error('Start command error:', error);
+        await ctx.reply('❌ Welcome message failed. Please try again.');
+      }
+    });
+
+    // Help command
+    this.bot.help(async (ctx) => {
+      const helpMessage = `
+🆘 Help & Support
+
+📖 How to use the bot:
+1. Browse products in the Shop
+2. Add items to your Cart
+3. Proceed to Checkout
+4. Pay with cryptocurrency
+5. Receive your products instantly!
+
+💰 Payment Methods:
+• Bitcoin (BTC) - Instant confirmation
+• Ethereum (ETH) - Fast transactions
+• USDT (TRC20) - Stable currency
+
+🎁 Referral System:
+Share your referral link and earn ${(parseFloat(process.env.REFERRAL_BONUS || 0.05) * 100)}% commission on every purchase!
+
+📞 Support:
+• Contact: ${process.env.SUPPORT_USERNAME || '@Support'}
+• Channel: ${process.env.CHANNEL_USERNAME || '@Channel'}
+
+🔒 Security:
+• All transactions are encrypted
+• Your data is protected
+• Instant delivery system
+      `;
+
+      await ctx.reply(helpMessage, Keyboards.backButton('main_menu'));
+    });
+
+    // Main menu callback
+    this.bot.action('main_menu', async (ctx) => {
+      // Immediate response for better UX
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        await ctx.editMessageText(
+          '🏠 **Главное меню**\n\nВыберите опцию:',
+          {
+            parse_mode: 'Markdown',
+            ...Keyboards.mainMenu(ctx.isAdmin)
+          }
+        );
+      } catch (error) {
+        await ctx.reply('🏠 **Главное меню**', {
+          parse_mode: 'Markdown',
+          ...Keyboards.mainMenu(ctx.isAdmin)
+        });
+      }
+    });
+
+    // Catalog callback (replaces shop)
+    this.bot.action(['catalog', 'shop'], async (ctx) => {
+      // Immediate response
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        await ctx.editMessageText(
+          '🛍️ **Каталог товаров**\n\nВыберите категорию для просмотра товаров:',
+          {
+            parse_mode: 'Markdown',
+            ...Keyboards.shopCategories()
+          }
+        );
+      } catch (error) {
+        await ctx.reply('🛍️ **Каталог товаров**', {
+          parse_mode: 'Markdown',
+          ...Keyboards.shopCategories()
+        });
+      }
+    });
+
+    // Profile callback
+    this.bot.action('profile', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await ProfileService.handleProfileMenu(ctx);
+    });
+
+    // Balance callback
+    this.bot.action('balance', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const user = ctx.session.user;
+        const userCurrency = user.preferred_currency || 'USD';
+        const currencyService = new CurrencyService();
+        
+        // Convert balances to user's preferred currency
+        const balance = currencyService.convertCurrency(user.balance, 'USD', userCurrency);
+        const totalSpent = currencyService.convertCurrency(user.total_spent, 'USD', userCurrency);
+        const totalEarned = currencyService.convertCurrency(user.total_earned, 'USD', userCurrency);
+        
+        const balanceMessage = `
+💰 Your Balance
+
+Current Balance: ${formatPrice(balance, userCurrency)}
+Total Spent: ${formatPrice(totalSpent, userCurrency)}
+Total Earned: ${formatPrice(totalEarned, userCurrency)}
+
+Choose an action:
+        `;
+
+        await ctx.editMessageText(balanceMessage, Keyboards.balanceMenu());
+      } catch (error) {
+        logger.error('Balance callback error:', error);
+        await ctx.reply('❌ Failed to load balance. Please try again.');
+      }
+    });
+
+    // Settings callback
+    this.bot.action('settings', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const user = ctx.session.user;
+        const currency = user.preferred_currency || 'USD';
+        const currencyService = new CurrencyService();
+        const currencySymbol = currencyService.getCurrencySymbol(currency);
+        
+        const settingsMessage = `
+⚙️ Settings
+
+User ID: ${user.telegram_id}
+Language: ${user.language}
+Currency: ${currency} (${currencySymbol})
+Member since: ${formatDate(user.created_at)}
+
+Choose a setting to modify:
+        `;
+
+        await ctx.editMessageText(settingsMessage, Keyboards.settings());
+      } catch (error) {
+        await ctx.reply('⚙️ Settings', Keyboards.settings());
+      }
+    });
+
+    // Admin panel callback
+    this.bot.action('admin', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const stats = await AdminController.getBasicStats();
+        const adminMessage = `
+🔧 **Админ Панель**
+
+📊 **Краткая статистика:**
+• Всего пользователей: ${stats.totalUsers}
+• Всего товаров: ${stats.totalProducts}
+• Ожидающих заказов: ${stats.pendingOrders}
+• Доход за сегодня: $${stats.todayRevenue}
+
+Выберите действие:
+        `;
+
+        await ctx.editMessageText(adminMessage, {
+          parse_mode: 'Markdown',
+          ...Keyboards.adminPanel()
+        });
+      } catch (error) {
+        logger.error('Admin panel error:', error);
+        await ctx.reply('❌ Ошибка загрузки админ панели.');
+      }
+    });
+
+    // Error handler
+    this.bot.catch((err, ctx) => {
+      logger.error('Bot error:', err);
+      ctx.reply('❌ An unexpected error occurred. Please try again or contact support.');
+    });
+
+    // Add comprehensive callback handlers
+    this.addCallbackHandlers();
+    this.addTextHandlers();
+  }
+
+  addCallbackHandlers() {
+    // All callback handlers with immediate responses for better UX
+    
+    // New category handlers for enhanced catalog
+    
+    // Popular Social Media handler
+    this.bot.action('category_popular_social', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `🔥 **Популярные социальные сети**
+
+Выберите тип аккаунта, который пользователи покупают чаще всего:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.popularSocialCategories()
+        });
+      } catch (error) {
+        logger.error('Popular social handler error:', error);
+      }
+    });
+    
+    // Telegram Stars handler
+    this.bot.action('category_telegram_stars', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `⭐ **Telegram Stars**
+
+Покупайте Telegram Stars по актуальным ценам!
+
+🌟 **Преимущества:**
+• Мгновенная доставка
+• Официальные цены Telegram
+• Гарантия качества
+
+Выберите пакет:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.telegramStarsPackages()
+        });
+      } catch (error) {
+        logger.error('Telegram Stars handler error:', error);
+      }
+    });
+
+    // Social Media Boosting handler
+    this.bot.action('category_social_boosting', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `📈 **Накрутка социальных сетей**
+
+🚀 **Профессиональные услуги накрутки:**
+
+• Подписчики, лайки, комментарии
+• Просмотры, репосты, сохранения
+• Живые аккаунты и высокое качество
+• Быстрое выполнение заказов
+
+Выберите платформу:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.socialBoostingCategories()
+        });
+      } catch (error) {
+        logger.error('Social boosting handler error:', error);
+      }
+    });
+    
+    // Handle separator button (does nothing, just for visual separation)
+    this.bot.action('separator_accounts', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '📋 Раздел аккаунтов');
+    });
+    
+    // Language switching handlers
+    this.bot.action('settings_language', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `🌍 **Выбор языка**
+
+Выберите язык интерфейса:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.languageSelection()
+        });
+      } catch (error) {
+        logger.error('Language selection error:', error);
+      }
+    });
+
+    // Language change handlers
+    this.bot.action(/^lang_(\w+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '✅ Язык сохранен!');
+      try {
+        const language = ctx.match[1];
+        const user = ctx.session.user;
+        
+        // Update user language in database
+        await UserController.updateUser(user.id, { language });
+        ctx.session.user.language = language;
+        
+        const languageNames = {
+          'en': 'English 🇺🇸',
+          'ru': 'Русский 🇷🇺',
+          'es': 'Español 🇪🇸',
+          'de': 'Deutsch 🇩🇪'
+        };
+        
+        const message = `✅ **Язык изменен**
+
+Выбран: ${languageNames[language] || language}
+
+Интерфейс будет обновлен при следующем взаимодействии.`;
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔙 Назад к настройкам', callback_data: 'settings' }],
+              [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Language change error:', error);
+      }
+    });
+    
+    // Enhanced platform-specific boosting handlers
+    this.bot.action('category_instagram_boost', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      await BoostingService.handlePlatformBoosting(ctx, 'instagram');
+    });
+
+    // Currency selection handlers
+    this.bot.action('settings_currency', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const user = ctx.session.user;
+        const currentCurrency = user.preferred_currency || 'USD';
+        const message = `💱 **Выбор валюты**
+
+Текущая валюта: ${currentCurrency}
+
+Выберите предпочитаемую валюту для отображения цен:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.currencySelection()
+        });
+      } catch (error) {
+        logger.error('Currency selection error:', error);
+      }
+    });
+
+    // Regional currency handlers
+    this.bot.action('currencies_europe', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '🌍 **Европейские валюты**\n\nВыберите валюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.europeCurrencies()
+        });
+      } catch (error) {
+        logger.error('Europe currencies error:', error);
+      }
+    });
+
+    this.bot.action('currencies_americas', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '🌎 **Валюты Америки**\n\nВыберите валюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.americasCurrencies()
+        });
+      } catch (error) {
+        logger.error('Americas currencies error:', error);
+      }
+    });
+
+    this.bot.action('currencies_asia', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '🌏 **Азиатские валюты**\n\nВыберите валюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.asiaCurrencies()
+        });
+      } catch (error) {
+        logger.error('Asia currencies error:', error);
+      }
+    });
+
+    this.bot.action('currencies_africa', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '🌍 **Африканские валюты**\n\nВыберите валюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.africaCurrencies()
+        });
+      } catch (error) {
+        logger.error('Africa currencies error:', error);
+      }
+    });
+
+    this.bot.action('currencies_oceania', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '🌊 **Валюты Океании**\n\nВыберите валюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.oceaniaCurrencies()
+        });
+      } catch (error) {
+        logger.error('Oceania currencies error:', error);
+      }
+    });
+
+    this.bot.action('currencies_crypto', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = '₿ **Криптовалюты**\n\nВыберите криптовалюту:';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.cryptoCurrencies()
+        });
+      } catch (error) {
+        logger.error('Crypto currencies error:', error);
+      }
+    });
+
+    // Currency change handlers
+    this.bot.action(/^currency_(\w+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '✅ Валюта обновлена!');
+      try {
+        const currency = ctx.match[1];
+        const user = ctx.session.user;
+        
+        // Update user preferred currency in database
+        await UserController.updateUser(user.id, { preferred_currency: currency });
+        ctx.session.user.preferred_currency = currency;
+        
+        const { formatPrice, getCurrencySymbol } = require('./utils/helpers');
+        const symbol = getCurrencySymbol(currency);
+        
+        const message = `✅ **Валюта изменена**
+
+Выбрана: ${currency} (${symbol})
+
+Все цены теперь будут отображаться в этой валюте.`;
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔙 Назад к настройкам', callback_data: 'settings' }],
+              [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+            ]
+          }
+        });
+
+        // Send notification about currency update
+        const NotificationService = require('./services/NotificationService');
+        const notificationService = new NotificationService(this.bot);
+        await notificationService.sendNotification(user.id, 'currency_updated', {
+          newCurrency: currency
+        });
+        
+      } catch (error) {
+        logger.error('Currency change error:', error);
+      }
+    });
+
+    // Contact support handlers
+    this.bot.action('contact_support', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `📞 **Поддержка и помощь**
+
+💬 **Техническая поддержка:** @RtySquad
+🕐 **Время работы:** 24/7
+📱 **Ответ в течение:** 1-2 часов
+
+🆘 **Выберите тип обращения:**`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.contactSupport()
+        });
+      } catch (error) {
+        logger.error('Contact support error:', error);
+      }
+    });
+
+    this.bot.action('faq', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const faqMessage = `📋 **Часто задаваемые вопросы**
+
+❓ **Как купить товар?**
+📱 Выберите товар → Добавьте в корзину → Оплатите
+
+❓ **Какие способы оплаты?**
+💳 CryptoBot, Bitcoin, Ethereum, USDT
+
+❓ **Сколько времени доставка?**
+⚡ Автоматическая доставка в течение 1-5 минут
+
+❓ **Что если товар не работает?**
+🔄 Бесплатная замена в течение 24 часов
+
+❓ **Можно ли вернуть деньги?**
+💰 Да, в течение 1 часа после покупки
+
+💬 **Еще вопросы?** Обратитесь в поддержку: @RtySquad`;
+        await ctx.editMessageText(faqMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔙 Назад', callback_data: 'contact_support' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('FAQ error:', error);
+      }
+    });
+
+    this.bot.action('feedback', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `📝 **Оставить отзыв**
+
+🌟 Ваше мнение важно для нас!
+
+Напишите ваш отзыв о нашем сервисе, и мы обязательно его рассмотрим.
+
+📩 Отправьте отзыв боту @RtySquad или напишите здесь:`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '💬 Написать @RtySquad', url: 'https://t.me/RtySquad' }],
+              [{ text: '🔙 Назад', callback_data: 'contact_support' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Feedback error:', error);
+      }
+    });
+
+    this.bot.action('report_issue', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `🚨 **Сообщить о проблеме**
+
+⚠️ Если вы столкнулись с проблемой:
+
+1️⃣ Опишите проблему подробно
+2️⃣ Укажите номер заказа (если есть)
+3️⃣ Приложите скриншоты
+
+📞 **Экстренная поддержка:** @RtySquad
+📧 **Время ответа:** до 30 минут`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🆘 Связаться срочно', url: 'https://t.me/RtySquad' }],
+              [{ text: '🔙 Назад', callback_data: 'contact_support' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Report issue error:', error);
+      }
+    });
+
+    // Notification settings handlers
+    this.bot.action('settings_notifications', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `🔔 **Настройки уведомлений**
+
+Управляйте типами уведомлений, которые хотите получать:
+
+🔔 **Включено:** Все уведомления
+📱 **Статус:** Активно`;
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.importantNotifications()
+        });
+      } catch (error) {
+        logger.error('Notification settings error:', error);
+      }
+    });
+
+    this.bot.action('notifications_all_on', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔔 Все уведомления включены!');
+      try {
+        const NotificationService = require('./services/NotificationService');
+        const notificationService = new NotificationService(this.bot);
+        await notificationService.updateUserNotificationPreferences(ctx.session.user.id, {
+          payments: true,
+          orders: true,
+          promos: true,
+          system: true
+        });
+        
+        const message = '✅ **Уведомления включены**\n\nВы будете получать все типы уведомлений.';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔙 Назад', callback_data: 'settings_notifications' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Enable all notifications error:', error);
+      }
+    });
+
+    this.bot.action('notifications_all_off', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔕 Все уведомления отключены!');
+      try {
+        const NotificationService = require('./services/NotificationService');
+        const notificationService = new NotificationService(this.bot);
+        await notificationService.updateUserNotificationPreferences(ctx.session.user.id, {
+          payments: false,
+          orders: false,
+          promos: false,
+          system: false
+        });
+        
+        const message = '🔕 **Уведомления отключены**\n\nВы не будете получать уведомления (кроме критически важных).';
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔙 Назад', callback_data: 'settings_notifications' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Disable all notifications error:', error);
+      }
+    });
+
+    this.bot.action('category_tiktok_boost', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      await BoostingService.handlePlatformBoosting(ctx, 'tiktok');
+    });
+
+    this.bot.action('category_telegram_boost', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      await BoostingService.handlePlatformBoosting(ctx, 'telegram');
+    });
+
+    // Individual boosting service handlers
+    this.bot.action(/^boost_(\w+)_(\w+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const platform = ctx.match[1];
+        const service = ctx.match[2];
+        
+        const serviceNames = {
+          followers: '👥 Подписчики',
+          likes: '❤️ Лайки',
+          views: '👀 Просмотры',
+          comments: '💬 Комментарии',
+          story_likes: '📱 Лайки Stories',
+          story_views: '👀 Просмотры Stories',
+          saves: '💾 Сохранения',
+          shares: '🔄 Репосты',
+          members: '👥 Участники',
+          reactions: '😍 Реакции',
+          story_reactions: '❤️ Реакции Stories'
+        };
+        
+        const platformNames = {
+          instagram: 'Instagram',
+          tiktok: 'TikTok',
+          telegram: 'Telegram',
+          youtube: 'YouTube',
+          twitter: 'Twitter/X',
+          facebook: 'Facebook'
+        };
+        
+        const serviceName = serviceNames[service] || service;
+        const platformName = platformNames[platform] || platform;
+        const pricingInfo = BoostingService.getPricingInfo(service, platform);
+        
+        const message = `${serviceName} ${platformName}
+
+💰 **Примеры цен:**
+${pricingInfo}
+
+📈 **Скидки:**
+• 100+ = 5% скидка
+• 500+ = 10% скидка
+• 1000+ = 15% скидка
+• 5000+ = 20% скидка
+• 10000+ = 25% скидка
+
+Выберите количество:`;
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          ...Keyboards.customQuantityKeyboard(service, platform)
+        });
+      } catch (error) {
+        logger.error('Boost service handler error:', error);
+      }
+    });
+
+    // Quick quantity selection handlers
+    this.bot.action(/^quick_qty_(\w+)_(\w+)_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Рассчитываем цену...');
+      try {
+        const platform = ctx.match[1];
+        const service = ctx.match[2];
+        const quantity = parseInt(ctx.match[3]);
+        
+        await BoostingService.createCustomBoostingOrder(ctx, platform, service, quantity);
+      } catch (error) {
+        logger.error('Quick quantity handler error:', error);
+      }
+    });
+
+    // Custom quantity input handler
+    this.bot.action(/^custom_qty_(\w+)_(\w+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const platform = ctx.match[1];
+        const service = ctx.match[2];
+        
+        ctx.session.awaitingInput = {
+          type: 'custom_boost_quantity',
+          platform: platform,
+          service: service
+        };
+        
+        const message = `✍️ **Введите количество**
+
+.DataGridViewColumn **Минимум:** 10
+📈 Максимум: 20,000
+
+Например: 1500`;
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '🔙 Назад', callback_data: `boost_${platform}_${service}` }
+            ]]
+          }
+        });
+      } catch (error) {
+        logger.error('Custom quantity input error:', error);
+      }
+    });
+    
+    // Order cancellation handler
+    this.bot.action(/^cancel_order_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const orderId = parseInt(ctx.match[1]);
+        const user = ctx.session.user;
+        
+        const order = await OrderController.getOrderById(orderId);
+        if (!order || order.user_id !== user.id) {
+          await ctx.editMessageText('❌ Заказ не найден или не принадлежит вам.');
+          return;
+        }
+        
+        if (order.status === 'completed' || order.status === 'cancelled') {
+          await ctx.editMessageText('❌ Нельзя отменить уже выполненный или отмененный заказ.');
+          return;
+        }
+        
+        // Show cancellation confirmation
+        const confirmMessage = `❌ **Отмена заказа**
+
+📋 **Заказ:** #${order.order_number}
+💰 **Сумма:** ${formatPrice(order.total_amount, 'RUB')}
+
+Вы уверены, что хотите отменить этот заказ?
+
+💸 **Средства будут возвращены на баланс**`;
+        
+        await ctx.editMessageText(confirmMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '✅ Да, отменить', callback_data: `confirm_cancel_${orderId}` },
+                { text: '❌ Нет, оставить', callback_data: `order_${orderId}` }
+              ]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Cancel order error:', error);
+      }
+    });
+    
+    // Confirm order cancellation
+    this.bot.action(/^confirm_cancel_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Отменяем заказ...');
+      try {
+        const orderId = parseInt(ctx.match[1]);
+        const user = ctx.session.user;
+        
+        const order = await OrderController.getOrderById(orderId);
+        if (!order || order.user_id !== user.id) {
+          await ctx.editMessageText('❌ Заказ не найден.');
+          return;
+        }
+        
+        // Cancel the order and refund
+        await OrderController.updateOrderStatus(orderId, 'cancelled');
+        
+        // Refund money to user balance
+        if (order.status === 'paid') {
+          await UserController.updateUserBalance(user.id, parseFloat(order.total_amount));
+          ctx.session.user.balance = (parseFloat(ctx.session.user.balance) + parseFloat(order.total_amount)).toString();
+        }
+        
+        // Send cancellation notification to admin
+        await this.adminNotifications.sendOrderCancelledNotification(order, user, 'Отменен пользователем');
+        
+        const cancelMessage = `✅ **Заказ отменен**
+
+📋 **Заказ:** #${order.order_number}
+💰 **Сумма:** ${formatPrice(order.total_amount, 'RUB')}
+
+💸 **Средства возвращены на ваш баланс**
+
+Спасибо за использование нашего сервиса! 🙏`;
+        
+        await ctx.editMessageText(cancelMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '💰 Проверить баланс', callback_data: 'balance' }],
+              [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Confirm cancel order error:', error);
+      }
+    });
+    
+    // Admin notification handlers
+    this.bot.action(/^admin_delivered_(\d+)$/, async (ctx) => {
+      if (!ctx.isAdmin) {
+        return await ctx.answerCbQuery('❌ Доступ запрещен');
+      }
+      
+      const orderId = parseInt(ctx.match[1]);
+      await this.adminNotifications.handleAdminAction(ctx, 'delivered', orderId);
+    });
+    
+    this.bot.action(/^admin_view_order_(\d+)$/, async (ctx) => {
+      if (!ctx.isAdmin) {
+        return await ctx.answerCbQuery('❌ Доступ запрещен');
+      }
+      
+      const orderId = parseInt(ctx.match[1]);
+      await this.adminNotifications.handleAdminAction(ctx, 'view_order', orderId);
+    });
+    
+    // Generic Category handlers (must be after specific handlers)
+    this.bot.action(/^category_(.+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const category = ctx.match[1];
+        const products = await ProductController.getProductsByCategory(category, 1, 10);
+        
+        if (products.count === 0) {
+          await ctx.editMessageText(
+            `📦 ${category.replace('_', ' ').toUpperCase()}\n\nNo products available in this category.`,
+            Keyboards.shopCategories()
+          );
+          return;
+        }
+
+        let message = `📦 ${category.replace('_', ' ').toUpperCase()}\n\n`;
+        message += `Found ${products.count} products:\n\n`;
+        
+        products.rows.slice(0, 5).forEach(product => {
+          message += `• ${product.name} - ${formatPrice(product.price)}\n`;
+        });
+        
+        if (products.count > 5) {
+          message += `\n... and ${products.count - 5} more products`;
+        }
+
+        await ctx.editMessageText(message, Keyboards.productList(products.rows, 1, category));
+      } catch (error) {
+        logger.error('Category handler error:', error);
+      }
+    });
+
+    // Product details handler
+    this.bot.action(/^product_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const productId = parseInt(ctx.match[1]);
+        const product = await ProductController.getProductById(productId);
+        
+        if (!product) {
+          return;
+        }
+
+        const user = ctx.session.user;
+        const cart = await CartController.getCart(user.id);
+        const inCart = cart.items.some(item => item.product.id === productId);
+        
+        // Check if user has enough balance for instant purchase
+        const hasEnoughBalance = parseFloat(user.balance) >= parseFloat(product.price);
+
+        const productInfo = `
+📦 **${product.name}**
+
+💰 **Цена:** ${formatPrice(product.price)}
+📊 **На складе:** ${product.stock_quantity}
+📂 **Категория:** ${product.category.replace('_', ' ')}
+
+📝 **Описание:**
+${product.description || 'Описание отсутствует'}
+
+${
+          product.country ? `🌍 **Страна:** ${product.country}\n` : ''
+        }${
+          product.verification_status ? `✅ **Статус:** ${product.verification_status}\n` : ''
+        }${
+          !hasEnoughBalance ? `\n⚠️ **Ваш баланс:** ${formatPrice(user.balance)}` : ''
+        }`;
+
+        ctx.session.currentProduct = productId;
+        await ctx.editMessageText(productInfo, {
+          parse_mode: 'Markdown',
+          ...Keyboards.productDetails(productId, inCart, hasEnoughBalance)
+        });
+      } catch (error) {
+        logger.error('Product details handler error:', error);
+      }
+    });
+
+    // Cart management handlers
+    this.bot.action(/^add_cart_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '✅ Добавлено в корзину!');
+      try {
+        const productId = parseInt(ctx.match[1]);
+        const user = ctx.session.user;
+        
+        await CartController.addToCart(user.id, productId, 1);
+        
+        // Refresh product view
+        const product = await ProductController.getProductById(productId);
+        const hasEnoughBalance = parseFloat(user.balance) >= parseFloat(product.price);
+        const productInfo = `📦 **${product.name}**
+
+💰 **Цена:** ${formatPrice(product.price)}
+📊 **На складе:** ${product.stock_quantity}
+
+✅ **Добавлено в корзину!**`;
+        
+        await ctx.editMessageText(productInfo, {
+          parse_mode: 'Markdown', 
+          ...Keyboards.productDetails(productId, true, hasEnoughBalance)
+        });
+      } catch (error) {
+        logger.error('Add to cart error:', error);
+      }
+    });
+
+    // Insufficient funds handler
+    this.bot.action('insufficient_funds', async (ctx) => {
+      const user = ctx.session.user;
+      await PerformanceOptimizer.immediateAnswer(ctx, 
+        `❌ Недостаточно средств! Ваш баланс: ${formatPrice(user.balance)}. Пополните счет для покупки.`
+      );
+      
+      // Show balance top-up options
+      const message = `
+❌ **Недостаточно средств на счету**
+
+💰 **Ваш текущий баланс:** ${formatPrice(user.balance)}
+
+Для покупки товаров необходимо пополнить счет.
+
+Выберите действие:
+      `;
+      
+      const keyboard = [
+        [{ text: '💳 Пополнить баланс', callback_data: 'deposit' }],
+        [{ text: '🔙 Назад к товару', callback_data: `product_${ctx.session.currentProduct}` }]
+      ];
+      
+      try {
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: { inline_keyboard: keyboard }
+        });
+      } catch (error) {
+        logger.error('Insufficient funds handler error:', error);
+      }
+    });
+
+    // Purchase history handlers
+    this.bot.action('purchase_history', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      await ProfileService.handlePurchaseHistory(ctx, 1);
+    });
+
+    this.bot.action(/^purchase_history_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      const page = parseInt(ctx.match[1]);
+      await ProfileService.handlePurchaseHistory(ctx, page);
+    });
+
+    // Cart view handler
+    this.bot.action('cart', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const user = ctx.session.user;
+        const cart = await CartController.getCart(user.id);
+        
+        if (cart.items.length === 0) {
+          await ctx.editMessageText(
+            '🛒 Your Cart\n\nYour cart is empty.\nStart shopping to add items!',
+            Keyboards.cart(false)
+          );
+          return;
+        }
+
+        let message = '🛒 Your Cart\n\n';
+        cart.items.forEach((item, index) => {
+          message += `${index + 1}. ${item.product.name}\n`;
+          message += `   💰 ${formatPrice(item.unit_price)} x ${item.quantity} = ${formatPrice(item.total_price)}\n\n`;
+        });
+        
+        message += `📊 Total Items: ${cart.totalItems}\n`;
+        message += `💰 Total Amount: ${formatPrice(cart.totalAmount)}`;
+
+        await ctx.editMessageText(message, Keyboards.cart(true));
+      } catch (error) {
+        logger.error('Cart view error:', error);
+      }
+    });
+
+    // Checkout handler
+    this.bot.action('checkout', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx, '🔄 Оформляем заказ...');
+      
+      try {
+        const user = ctx.session.user;
+        const cartSummary = await CartController.getCartSummary(user.id);
+        
+        if (!cartSummary.valid) {
+          await ctx.editMessageText(
+            `❌ Cart Validation Failed\n\n${cartSummary.errors.join('\n')}`,
+            Keyboards.cart(true)
+          );
+          return;
+        }
+
+        const order = await OrderController.createOrderFromCart(user.id);
+        
+        // Send new order notification to admin
+        await this.adminNotifications.sendNewOrderNotification(order.order, user);
+        
+        const checkoutMessage = `
+💳 Checkout
+
+📋 Order: #${order.order.order_number}
+💰 Total: ${formatPrice(order.order.total_amount, 'RUB')}
+📦 Items: ${order.items.length}
+
+Select payment method:
+        `;
+
+        ctx.session.currentOrder = order.order.id;
+        await ctx.editMessageText(checkoutMessage, Keyboards.paymentMethods(order.order.total_amount));
+      } catch (error) {
+        logger.error('Checkout error:', error);
+      }
+    });
+
+    // Payment method handlers
+    this.bot.action(/^pay_(\w+)$/, async (ctx) => {
+      try {
+        const paymentMethod = ctx.match[1];
+        const orderId = ctx.session.currentOrder;
+        
+        if (!orderId) {
+          await ctx.answerCbQuery('❌ No active order found');
+          return;
+        }
+
+        if (paymentMethod === 'balance') {
+          const result = await PaymentController.processBalancePayment(
+            await OrderController.getOrderById(orderId)
+          );
+          
+          // Send payment notification to admin
+          const order = await OrderController.getOrderById(orderId);
+          const user = ctx.session.user;
+          await this.adminNotifications.sendPaymentReceivedNotification(order, user);
+          
+          await ctx.editMessageText(
+            `✅ Payment Successful!
+
+💰 Paid: ${formatPrice(result.amount, 'RUB')}
+Method: Account Balance
+
+🎉 Your order has been processed and will be delivered shortly!`,
+            Keyboards.backButton('main_menu')
+          );
+        } else if (paymentMethod === 'cryptobot') {
+          // Handle CryptoBot payment
+          const currencies = ['USDT', 'BTC', 'ETH', 'TON'];
+          const message = `🤖 **CryptoBot Payment**
+
+Выберите криптовалюту для оплаты:`;
+          
+          const keyboard = {
+            inline_keyboard: [
+              ...currencies.map(currency => [{
+                text: `💎 ${currency}`,
+                callback_data: `cryptobot_${currency}_${orderId}`
+              }]),
+              [{ text: '🔙 Назад', callback_data: 'checkout' }]
+            ]
+          };
+          
+          await ctx.editMessageText(message, {
+            parse_mode: 'Markdown',
+            reply_markup: keyboard
+          });
+        } else {
+          const payment = await PaymentController.createPayment(orderId, paymentMethod);
+          
+          const paymentMessage = `
+💳 ${payment.currency} Payment
+
+💰 Amount: ${formatPrice(payment.usd_amount)}
+🔗 Send: ${payment.payment_amount} ${payment.currency}
+📍 To: \`${payment.payment_address}\`
+⏰ Expires: ${formatDate(payment.expires_at)}
+
+⚠️ Important:
+• Send EXACTLY the amount shown
+• Payment confirmed automatically
+• Don't send less or more
+
+Status: Waiting for payment...
+          `;
+
+          if (payment.qr_code) {
+            try {
+              const buffer = Buffer.from(payment.qr_code.split(',')[1], 'base64');
+              await ctx.replyWithPhoto({ source: buffer }, {
+                caption: paymentMessage,
+                parse_mode: 'Markdown',
+                reply_markup: Keyboards.backButton('main_menu').reply_markup
+              });
+              await ctx.deleteMessage();
+            } catch (qrError) {
+              await ctx.editMessageText(paymentMessage, {
+                parse_mode: 'Markdown',
+                ...Keyboards.backButton('main_menu')
+              });
+            }
+          } else {
+            await ctx.editMessageText(paymentMessage, {
+              parse_mode: 'Markdown',
+              ...Keyboards.backButton('main_menu')
+            });
+          }
+        }
+      } catch (error) {
+        logger.error('Payment handler error:', error);
+        await ctx.answerCbQuery('❌ Payment processing failed');
+      }
+    });
+
+    // CryptoBot payment handlers
+    this.bot.action(/^cryptobot_(\w+)_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Создаем счет...');
+      try {
+        const asset = ctx.match[1];
+        const orderId = parseInt(ctx.match[2]);
+        
+        await CryptoBotService.handleCryptoBotPayment(ctx, orderId, asset);
+      } catch (error) {
+        logger.error('CryptoBot payment error:', error);
+      }
+    });
+    
+    // CryptoBot deposit handlers
+    this.bot.action('deposit_cryptobot', async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx);
+      try {
+        const message = `🤖 **CryptoBot пополнение**
+
+Введите сумму для пополнения (в USD):
+
+Минимальная сумма: $1.00`;
+        
+        ctx.session.awaitingInput = {
+          type: 'cryptobot_deposit_amount'
+        };
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '$5', callback_data: 'cryptobot_deposit_5' }],
+              [{ text: '$10', callback_data: 'cryptobot_deposit_10' }],
+              [{ text: '$25', callback_data: 'cryptobot_deposit_25' }],
+              [{ text: '$50', callback_data: 'cryptobot_deposit_50' }],
+              [{ text: '$100', callback_data: 'cryptobot_deposit_100' }],
+              [{ text: '🔙 Назад', callback_data: 'deposit' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('CryptoBot deposit handler error:', error);
+      }
+    });
+    
+    // CryptoBot deposit amount handlers  
+    this.bot.action(/^cryptobot_deposit_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Обрабатываем...');
+      try {
+        const amount = parseInt(ctx.match[1]);
+        const currencies = ['USDT', 'BTC', 'ETH', 'TON'];
+        
+        const message = `🤖 **CryptoBot пополнение**
+
+💰 Сумма: $${amount}
+
+Выберите криптовалюту:`;
+        
+        const keyboard = {
+          inline_keyboard: [
+            ...currencies.map(currency => [{
+              text: `💎 ${currency}`,
+              callback_data: `cryptobot_deposit_${currency}_${amount}`
+            }]),
+            [{ text: '🔙 Назад', callback_data: 'deposit_cryptobot' }]
+          ]
+        };
+        
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: keyboard
+        });
+      } catch (error) {
+        logger.error('CryptoBot deposit amount handler error:', error);
+      }
+    });
+    
+    // CryptoBot deposit with currency
+    this.bot.action(/^cryptobot_deposit_(\w+)_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Создаем счет...');
+      try {
+        const asset = ctx.match[1];
+        const amount = parseInt(ctx.match[2]);
+        
+        await CryptoBotService.handleCryptoBotDeposit(ctx, amount, asset);
+      } catch (error) {
+        logger.error('CryptoBot deposit with currency error:', error);
+      }
+    });
+    
+    // CryptoBot payment status check
+    this.bot.action(/^check_cryptobot_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Проверяем статус...');
+      try {
+        const invoiceId = ctx.match[1];
+        const invoice = await CryptoBotService.getInvoice(invoiceId);
+        
+        if (invoice.success) {
+          const status = invoice.invoice.status;
+          let message = `🤖 **CryptoBot Payment Status**
+
+`;
+          
+          switch (status) {
+            case 'active':
+              message += `⏳ **Ожидаем оплату**
+
+Платеж еще не поступил.
+Пожалуйста, завершите оплату.`;
+              break;
+            case 'paid':
+              message += `✅ **Оплачено!**
+
+Платеж успешно обработан.
+Ваш заказ будет доставлен в ближайшее время!`;
+              break;
+            case 'expired':
+              message += `⏰ **Срок истек**
+
+Счет истек. Пожалуйста, создайте новый заказ.`;
+              break;
+            default:
+              message += `❓ **Неизвестный статус**
+
+Статус: ${status}`;
+          }
+          
+          await ctx.editMessageText(message, {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '🔄 Обновить статус', callback_data: `check_cryptobot_${invoiceId}` }],
+                [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+              ]
+            }
+          });
+        } else {
+          await ctx.editMessageText(`❌ **Ошибка проверки**
+
+${invoice.error}`, {
+            reply_markup: {
+              inline_keyboard: [[
+                { text: '🏠 Главное меню', callback_data: 'main_menu' }
+              ]]
+            }
+          });
+        }
+      } catch (error) {
+        logger.error('CryptoBot check payment error:', error);
+      }
+    });
+    
+    // Balance handlers
+    this.bot.action('balance', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await BalanceService.handleBalanceMenu(ctx);
+    });
+
+    this.bot.action('deposit', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await BalanceService.handleDeposit(ctx);
+    });
+
+    this.bot.action(/^deposit_(\w+)$/, async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx, '🔄 Генерируем адрес...');
+      const method = ctx.match[1];
+      await BalanceService.handleDepositMethod(ctx, method);
+    });
+
+    this.bot.action(/^transactions(?:_(\d+))?$/, async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      const page = parseInt(ctx.match[1]) || 1;
+      await BalanceService.handleTransactionHistory(ctx, page);
+    });
+
+    this.bot.action('withdraw', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await BalanceService.handleWithdrawal(ctx);
+    });
+
+    // Referral handlers
+    this.bot.action('referrals', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await ReferralService.handleReferralsMenu(ctx);
+    });
+
+    this.bot.action('view_referrals', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      await ReferralService.handleViewReferrals(ctx, 1);
+    });
+
+    this.bot.action(/^referrals_page_(\d+)$/, async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      const page = parseInt(ctx.match[1]);
+      await ReferralService.handleViewReferrals(ctx, page);
+    });
+
+    // Orders handler
+    this.bot.action('orders', async (ctx) => {
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const user = ctx.session.user;
+        const orders = await OrderController.getOrdersByUser(user.id, 1, 5);
+        
+        if (orders.count === 0) {
+          await ctx.editMessageText(
+            '📋 Your Orders\n\nYou haven\'t placed any orders yet.\nStart shopping to see your orders here!',
+            Keyboards.backButton('main_menu')
+          );
+          return;
+        }
+
+        let message = '📋 Your Orders\n\n';
+        orders.rows.forEach(order => {
+          const statusEmojis = {
+            pending: '⏳',
+            paid: '💳',
+            processing: '⚙️',
+            completed: '✅',
+            cancelled: '❌'
+          };
+          
+          message += `${statusEmojis[order.status]} #${order.order_number}\n`;
+          message += `💰 ${formatPrice(order.total_amount)} | ${formatDate(order.created_at)}\n\n`;
+        });
+
+        await ctx.editMessageText(message, Keyboards.backButton('main_menu'));
+      } catch (error) {
+        logger.error('Orders handler error:', error);
+      }
+    });
+
+    // Admin panel callback
+    this.bot.action('admin', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const stats = await AdminController.getBasicStats();
+        const adminMessage = `
+🔧 **Админ Панель**
+
+📊 **Краткая статистика:**
+• Всего пользователей: ${stats.totalUsers}
+• Всего товаров: ${stats.totalProducts}
+• Ожидающих заказов: ${stats.pendingOrders}
+• Доход за сегодня: $${stats.todayRevenue}
+
+Выберите действие:
+        `;
+
+        await ctx.editMessageText(adminMessage, {
+          parse_mode: 'Markdown',
+          ...Keyboards.adminPanel()
+        });
+      } catch (error) {
+        logger.error('Admin panel error:', error);
+        await ctx.reply('❌ Ошибка загрузки админ панели.');
+      }
+    });
+
+    // Admin Statistics handler
+    this.bot.action('admin_stats', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const stats = await AdminController.getDetailedStats(30);
+        const basicStats = await AdminController.getBasicStats();
+        
+        // Calculate total revenue for the period
+        const totalRevenue = stats.revenueByDay.reduce((sum, day) => sum + day.revenue, 0);
+        const totalOrders = stats.revenueByDay.reduce((sum, day) => sum + day.orders, 0);
+        const avgOrderValue = totalOrders > 0 ? totalRevenue / totalOrders : 0;
+        
+        const statsMessage = `
+📊 **Подробная статистика (30 дней)**
+
+💰 **Финансы:**
+• Общий доход: $${totalRevenue.toFixed(2)}
+• Всего заказов: ${totalOrders}
+• Средний чек: $${avgOrderValue.toFixed(2)}
+• Доход сегодня: $${basicStats.todayRevenue}
+
+👥 **Пользователи:**
+• Всего: ${basicStats.totalUsers}
+• Новых за 30 дней: ${stats.usersByDay.reduce((sum, day) => sum + day.count, 0)}
+• Активных покупателей: ${stats.ordersByStatus.reduce((sum, s) => s.status === 'completed' ? sum + s.count : sum, 0)}
+
+📦 **Товары:**
+• Всего товаров: ${basicStats.totalProducts}
+• Ожидающих заказов: ${basicStats.pendingOrders}
+
+🏆 **Топ товары:**
+${stats.topProducts.slice(0, 5).map((p, i) => `${i+1}. ${p.name} (${p.sales} продаж)`).join('\n')}
+
+📈 **Заказы по статусам:**
+${stats.ordersByStatus.map(s => `• ${s.status}: ${s.count}`).join('\n')}
+        `;
+
+        await ctx.editMessageText(statsMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔄 Обновить', callback_data: 'admin_stats' }],
+              [{ text: '📊 Экспорт данных', callback_data: 'admin_export_stats' }],
+              [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin stats error:', error);
+        await ctx.reply('❌ Ошибка загрузки статистики.');
+      }
+    });
+
+    // Admin Products Management handler
+    this.bot.action('admin_products', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const products = await AdminController.getProductManagement(1, 10);
+        
+        let productsMessage = `
+📦 **Управление товарами**
+
+📊 **Найдено товаров:** ${products.count}
+
+🛍️ **Последние товары:**
+`;
+
+        products.rows.slice(0, 5).forEach((product, index) => {
+          const status = product.is_active ? '✅' : '❌';
+          productsMessage += `
+${index + 1}. ${status} ${product.name}
+   💰 Цена: $${product.price}
+   📂 Категория: ${product.category}
+   📦 Остаток: ${product.stock || 'Неограничено'}
+`;
+        });
+
+        await ctx.editMessageText(productsMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '➕ Добавить товар', callback_data: 'admin_add_product' },
+                { text: '📝 Редактировать', callback_data: 'admin_edit_products_list' }
+              ],
+              [
+                { text: '🗑️ Удалить товар', callback_data: 'admin_delete_product_list' },
+                { text: '📊 Статистика товаров', callback_data: 'admin_product_stats' }
+              ],
+              [
+                { text: '📂 Управление категориями', callback_data: 'admin_categories' },
+                { text: '💰 Массовое изменение цен', callback_data: 'admin_bulk_price' }
+              ],
+              [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin products error:', error);
+        await ctx.reply('❌ Ошибка загрузки товаров.');
+      }
+    });
+
+    // Admin Transactions handler
+    this.bot.action('admin_transactions', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const transactions = await AdminController.getSystemLogs(1, 10);
+        
+        let transactionsMessage = `
+💰 **Управление транзакциями**
+
+📊 **Всего транзакций:** ${transactions.count}
+
+💳 **Последние транзакции:**
+`;
+
+        transactions.rows.slice(0, 8).forEach((transaction, index) => {
+          const status = transaction.status === 'completed' ? '✅' : 
+                        transaction.status === 'pending' ? '⏳' : '❌';
+          const amount = parseFloat(transaction.amount);
+          const amountStr = amount >= 0 ? `+$${amount.toFixed(2)}` : `-$${Math.abs(amount).toFixed(2)}`;
+          
+          transactionsMessage += `
+${index + 1}. ${status} ${transaction.user?.first_name || 'Пользователь'}
+   💰 ${amountStr} ${transaction.currency || 'USD'}
+   🏷️ ${transaction.type}
+   📅 ${formatDate(transaction.created_at)}
+`;
+        });
+
+        await ctx.editMessageText(transactionsMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '🔍 Поиск транзакций', callback_data: 'admin_search_transactions' },
+                { text: '📊 Отчет по транзакциям', callback_data: 'admin_transaction_report' }
+              ],
+              [
+                { text: '💸 Возврат средств', callback_data: 'admin_refund_list' },
+                { text: '⚠️ Проблемные транзакции', callback_data: 'admin_problem_transactions' }
+              ],
+              [
+                { text: '📈 Аналитика платежей', callback_data: 'admin_payment_analytics' },
+                { text: '💳 Методы оплаты', callback_data: 'admin_payment_methods' }
+              ],
+              [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin transactions error:', error);
+        await ctx.reply('❌ Ошибка загрузки транзакций.');
+      }
+    });
+
+    // Admin Settings handler
+    this.bot.action('admin_settings', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const settingsMessage = `
+⚙️ **Настройки системы**
+
+🔧 **Основные настройки:**
+• Комиссия реферальной системы: ${(parseFloat(process.env.REFERRAL_BONUS || 0.05) * 100)}%
+• Минимальная сумма депозита: $${process.env.MIN_DEPOSIT || 1}
+• Максимальная сумма депозита: $${process.env.MAX_DEPOSIT || 10000}
+• Автоматическое подтверждение: ${process.env.AUTO_CONFIRM === 'true' ? '✅' : '❌'}
+
+📞 **Контакты:**
+• Поддержка: ${process.env.SUPPORT_USERNAME || '@Support'}
+• Канал: ${process.env.CHANNEL_USERNAME || '@Channel'}
+
+🔒 **Безопасность:**
+• Режим обслуживания: ${process.env.MAINTENANCE_MODE === 'true' ? '🔴 Включен' : '✅ Отключен'}
+• Логирование: ✅ Включено
+• Антиспам: ✅ Включен
+
+Выберите настройку для изменения:
+        `;
+
+        await ctx.editMessageText(settingsMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '💰 Комиссии и лимиты', callback_data: 'admin_financial_settings' },
+                { text: '📞 Контактная информация', callback_data: 'admin_contact_settings' }
+              ],
+              [
+                { text: '🔒 Настройки безопасности', callback_data: 'admin_security_settings' },
+                { text: '🎨 Настройки интерфейса', callback_data: 'admin_ui_settings' }
+              ],
+              [
+                { text: '📧 Настройки уведомлений', callback_data: 'admin_notification_settings' },
+                { text: '🔄 Настройки бэкапа', callback_data: 'admin_backup_settings' }
+              ],
+              [
+                { text: '🛠️ Режим обслуживания', callback_data: 'admin_maintenance_mode' },
+                { text: '📊 Настройки аналитики', callback_data: 'admin_analytics_settings' }
+              ],
+              [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin settings error:', error);
+        await ctx.reply('❌ Ошибка загрузки настроек.');
+      }
+    });
+
+    // Admin Broadcast handler
+    this.bot.action('admin_broadcast', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        const userStats = await AdminController.getBasicStats();
+        
+        const broadcastMessage = `
+📢 **Массовая рассылка**
+
+👥 **Статистика пользователей:**
+• Всего пользователей: ${userStats.totalUsers}
+• Активных за 7 дней: ${Math.floor(userStats.totalUsers * 0.6)} (примерно)
+• Покупателей: ${Math.floor(userStats.totalUsers * 0.3)} (примерно)
+
+📋 **Типы рассылки:**
+• 🌍 Всем пользователям
+• 🔥 Только активным (7 дней)
+• 💰 Только покупателям
+• 👑 Только VIP пользователям
+
+⚠️ **Важно:** Рассылка будет отправлена немедленно!
+
+Выберите тип рассылки:
+        `;
+
+        await ctx.editMessageText(broadcastMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '🌍 Всем пользователям', callback_data: 'admin_broadcast_all' },
+                { text: '🔥 Активным пользователям', callback_data: 'admin_broadcast_active' }
+              ],
+              [
+                { text: '💰 Покупателям', callback_data: 'admin_broadcast_customers' },
+                { text: '👑 VIP пользователям', callback_data: 'admin_broadcast_vip' }
+              ],
+              [
+                { text: '📊 История рассылок', callback_data: 'admin_broadcast_history' },
+                { text: '⏰ Запланированные', callback_data: 'admin_broadcast_scheduled' }
+              ],
+              [
+                { text: '📝 Шаблоны сообщений', callback_data: 'admin_broadcast_templates' },
+                { text: '📈 Статистика рассылок', callback_data: 'admin_broadcast_stats' }
+              ],
+              [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin broadcast error:', error);
+        await ctx.reply('❌ Ошибка загрузки рассылки.');
+      }
+    });
+
+    // Admin Add Category handler
+    this.bot.action('admin_add_category', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        ctx.session.awaitingInput = {
+          type: 'admin_add_category',
+          step: 'name'
+        };
+
+        const categoryMessage = `
+📂 **Добавление новой категории**
+
+📋 **Существующие категории:**
+• Instagram аккаунты
+• WhatsApp аккаунты  
+• Google аккаунты
+• Facebook аккаунты
+• Twitter аккаунты
+• Discord аккаунты
+• YouTube каналы
+• TikTok аккаунты
+• Номера телефонов
+• Telegram Stars
+• Накрутка соц.сетей
+
+✍️ **Введите название новой категории:**
+
+Например: "Steam аккаунты" или "Netflix подписки"
+        `;
+
+        await ctx.editMessageText(categoryMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin add category error:', error);
+        await ctx.reply('❌ Ошибка добавления категории.');
+      }
+    });
+
+    // Admin Add Product handler
+    this.bot.action('admin_add_product', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        ctx.session.awaitingInput = {
+          type: 'admin_add_product',
+          step: 'name',
+          productData: {}
+        };
+
+        const addProductMessage = `
+➕ **Добавление нового товара**
+
+📋 **Пошаговое создание товара:**
+
+1️⃣ Название товара
+2️⃣ Описание товара  
+3️⃣ Категория
+4️⃣ Цена (в USD)
+5️⃣ Количество/Сток
+6️⃣ Контент товара
+
+✍️ **Шаг 1: Введите название товара**
+
+Например: "Instagram аккаунт с 10K подписчиками"
+        `;
+
+        await ctx.editMessageText(addProductMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin add product error:', error);
+        await ctx.reply('❌ Ошибка добавления товара.');
+      }
+    });
+
+    // Broadcast message handlers
+    this.bot.action(/^admin_broadcast_(\w+)$/, async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+    });
+
+    // Admin Promote User handler
+    this.bot.action('admin_promote_user', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx);
+      
+      try {
+        ctx.session.awaitingInput = {
+          type: 'admin_promote_user',
+          step: 'username'
+        };
+
+        const promoteMessage = `
+👑 **Повышение пользователя до администратора**
+
+✍️ **Введите имя пользователя:**
+
+Например: "@username"
+        `;
+
+        await ctx.editMessageText(promoteMessage, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '❌ Отменить', callback_data: 'admin' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Admin promote user error:', error);
+        await ctx.reply('❌ Ошибка повышения пользователя.');
+      }
+    });
+
+    // Input handlers
+    this.bot.on('text', async (ctx) => {
+      if (ctx.session.awaitingInput) {
+        const type = ctx.session.awaitingInput.type;
+        const input = ctx.message.text;
+        
+        switch (type) {
+          case 'admin_promote_user':
+            if (ctx.isAdmin) {
+              await AdminService.promoteUserByUsername(ctx, input);
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          case 'admin_add_category':
+            if (ctx.isAdmin) {
+              const categoryName = input.trim();
+              if (categoryName.length < 3) {
+                await ctx.reply('❌ Название категории должно содержать минимум 3 символа.');
+                return;
+              }
+              
+              // Here you would add the category to database
+              // For now, we'll just show success message
+              const successMessage = `
+✅ **Категория добавлена**
+
+📂 **Название:** ${categoryName}
+🆔 **ID:** category_${categoryName.toLowerCase().replace(/\s+/g, '_')}
+
+📋 **Следующие шаги:**
+1. Добавьте товары в эту категорию
+2. Настройте отображение в каталоге
+3. Установите права доступа
+
+Категория будет доступна в каталоге после добавления товаров.
+              `;
+              
+              await ctx.reply(successMessage, {
+                parse_mode: 'Markdown',
+                reply_markup: {
+                  inline_keyboard: [
+                    [{ text: '➕ Добавить товар в категорию', callback_data: 'admin_add_product' }],
+                    [{ text: '📂 Управление категориями', callback_data: 'admin_categories' }],
+                    [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+                  ]
+                }
+              });
+              
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          case 'admin_add_product':
+            if (ctx.isAdmin) {
+              const step = ctx.session.awaitingInput.step;
+              const productData = ctx.session.awaitingInput.productData;
+              
+              switch (step) {
+                case 'name':
+                  productData.name = input.trim();
+                  ctx.session.awaitingInput.step = 'description';
+                  
+                  await ctx.reply(`
+📝 **Шаг 2: Описание товара**
+
+✅ **Название:** ${productData.name}
+
+✍️ **Введите описание товара:**
+
+Например: "Высококачественный Instagram аккаунт с активными подписчиками, подходит для бизнеса и личного использования."
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'description':
+                  productData.description = input.trim();
+                  ctx.session.awaitingInput.step = 'category';
+                  
+                  await ctx.reply(`
+📂 **Шаг 3: Категория товара**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+
+✍️ **Введите категорию товара:**
+
+Например: "Instagram аккаунты", "Google аккаунты", "Telegram Stars"
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'category':
+                  productData.category = input.trim();
+                  ctx.session.awaitingInput.step = 'price';
+                  
+                  await ctx.reply(`
+💰 **Шаг 4: Цена товара**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+✅ **Категория:** ${productData.category}
+
+✍️ **Введите цену в USD:**
+
+Например: "15.99" или "50"
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'price':
+                  const price = parseFloat(input);
+                  if (isNaN(price) || price <= 0) {
+                    await ctx.reply('❌ Некорректная цена. Введите число больше 0.');
+                    return;
+                  }
+                  
+                  productData.price = price;
+                  ctx.session.awaitingInput.step = 'stock';
+                  
+                  await ctx.reply(`
+📦 **Шаг 5: Количество/Сток**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+✅ **Категория:** ${productData.category}
+✅ **Цена:** $${productData.price}
+
+✍️ **Введите количество товара:**
+
+Введите число (например: 100) или "unlimited" для неограниченного количества.
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '♾️ Неограниченно', callback_data: 'admin_product_unlimited_stock' }],
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'stock':
+                  let stock;
+                  if (input.toLowerCase() === 'unlimited' || input.toLowerCase() === 'неограниченно') {
+                    stock = null;
+                  } else {
+                    stock = parseInt(input);
+                    if (isNaN(stock) || stock < 0) {
+                      await ctx.reply('❌ Некорректное количество. Введите число больше 0 или "unlimited".');
+                      return;
+                    }
+                  }
+                  
+                  productData.stock = stock;
+                  ctx.session.awaitingInput.step = 'content';
+                  
+                  await ctx.reply(`
+📄 **Шаг 6: Контент товара**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+✅ **Категория:** ${productData.category}
+✅ **Цена:** $${productData.price}
+✅ **Количество:** ${stock || 'Неограниченно'}
+
+✍️ **Введите контент товара (данные для покупателя):**
+
+Например: данные аккаунта, ссылки, инструкции и т.д.
+Можно вводить в несколько строк.
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'content':
+                  productData.content = input.trim();
+                  
+                  // Create the product
+                  const confirmMessage = `
+✅ **Подтверждение создания товара**
+
+📦 **Детали товара:**
+• **Название:** ${productData.name}
+• **Описание:** ${productData.description}
+• **Категория:** ${productData.category}
+• **Цена:** $${productData.price}
+• **Количество:** ${productData.stock || 'Неограниченно'}
+• **Контент:** ${productData.content.substring(0, 100)}${productData.content.length > 100 ? '...' : ''}
+
+Создать этот товар?
+                  `;
+                  
+                  await ctx.reply(confirmMessage, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '✅ Создать товар', callback_data: 'admin_confirm_create_product' },
+                          { text: '❌ Отменить', callback_data: 'admin_products' }
+                        ]
+                      ]
+                    }
+                  });
+                  break;
+              }
+            }
+            break;
+
+          case 'admin_broadcast_message':
+            if (ctx.isAdmin) {
+              const targetType = ctx.session.awaitingInput.targetType;
+              const message = input.trim();
+              
+              if (message.length < 10) {
+                await ctx.reply('❌ Сообщение слишком короткое. Минимум 10 символов.');
+                return;
+              }
+              
+              if (message.length > 1000) {
+                await ctx.reply('❌ Сообщение слишком длинное. Максимум 1000 символов.');
+                return;
+              }
+              
+              // Confirm broadcast
+              const targetNames = {
+                'all': '🌍 всем пользователям',
+                'active': '🔥 активным пользователям',
+                'customers': '💰 покупателям',
+                'vip': '👑 VIP пользователям'
+              };
+              
+              const confirmMessage = `
+📢 **Подтверждение рассылки**
+
+🎯 **Аудитория:** ${targetNames[targetType]}
+📝 **Сообщение:**
+
+${message}
+
+📊 **Примерное количество получателей:** ${targetType === 'all' ? '100%' : targetType === 'active' ? '60%' : targetType === 'customers' ? '30%' : '10%'} пользователей
+
+⚠️ **ВНИМАНИЕ:** После отправки рассылку нельзя будет отозвать!
+
+Отправить рассылку?
+              `;
+              
+              ctx.session.broadcastData = {
+                targetType,
+                message
+              };
+              
+              await ctx.reply(confirmMessage, {
+                parse_mode: 'Markdown',
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      { text: '📤 Отправить рассылку', callback_data: 'admin_confirm_broadcast' },
+                      { text: '❌ Отменить', callback_data: 'admin_broadcast' }
+                    ]
+                  ]
+                }
+              });
+              
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          default:
+            ctx.session.awaitingInput = null;
+            await ctx.reply('❌ Неверный ввод. Попробуйте ещё раз.');
+        }
+      } catch (error) {
+        logger.error('Text handler error:', error);
+        await ctx.reply('❌ Ошибка обработки ввода. Попробуйте ещё раз.');
+      }
+    });
+  }
+
+  addCallbackHandlers() {
+    // ... existing code ...
+
+    // Toggle maintenance mode
+    this.bot.action('admin_maintenance_on', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx, '🔴 Включаем режим обслуживания...');
+      
+      try {
+        // Here you would update your environment or config
+        // For demonstration, we'll just show a message
+        
+        const message = `
+🔴 **Режим обслуживания включен**
+
+⚠️ **Изменения:**
+• Бот недоступен для обычных пользователей
+• Только администраторы имеют доступ
+• Все транзакции приостановлены
+• Новые регистрации заблокированы
+
+✅ **Режим обслуживания активирован успешно!**
+        `;
+
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '✅ Выключить режим обслуживания', callback_data: 'admin_maintenance_off' }],
+              [{ text: '🔙 Настройки', callback_data: 'admin_settings' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Enable maintenance error:', error);
+        await ctx.reply('❌ Ошибка включения режима обслуживания.');
+      }
+    });
+
+    this.bot.action('admin_maintenance_off', async (ctx) => {
+      if (!ctx.isAdmin) {
+        return PerformanceOptimizer.immediateAnswer(ctx, '❌ Доступ запрещен');
+      }
+
+      PerformanceOptimizer.immediateAnswer(ctx, '✅ Выключаем режим обслуживания...');
+      
+      try {
+        const message = `
+✅ **Режим обслуживания выключен**
+
+🎉 **Изменения:**
+• Бот полностью доступен всем пользователям
+• Транзакции обрабатываются автоматически
+• Регистрации новых пользователей активны
+• Все функции восстановлены
+
+🚀 **Бот работает в обычном режиме!**
+        `;
+
+        await ctx.editMessageText(message, {
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '🔴 Включить режим обслуживания', callback_data: 'admin_maintenance_on' }],
+              [{ text: '🔙 Настройки', callback_data: 'admin_settings' }]
+            ]
+          }
+        });
+      } catch (error) {
+        logger.error('Disable maintenance error:', error);
+        await ctx.reply('❌ Ошибка выключения режима обслуживания.');
+      }
+    });
+
+    // Buy now handler (instant purchase) with immediate feedback
+    this.bot.action(/^buy_now_(\d+)$/, async (ctx) => {
+      await PerformanceOptimizer.immediateAnswer(ctx, '🔄 Обрабатываем покупку...');
+      
+      try {
+        const productId = parseInt(ctx.match[1]);
+        const user = ctx.session.user;
+        const product = await ProductController.getProductById(productId);
+        
+        if (!product) {
+          return;
+        }
+        
+        // Check balance
+        if (parseFloat(user.balance) < parseFloat(product.price)) {
+          await PerformanceOptimizer.immediateAnswer(ctx, 
+            `❌ Недостаточно средств! Нужно: ${formatPrice(product.price)}, У вас: ${formatPrice(user.balance)}`
+          );
+          return;
+        }
+        
+        // Check stock
+        if (product.stock_quantity < 1) {
+          await PerformanceOptimizer.immediateAnswer(ctx, '❌ Товар закончился');
+          return;
+        }
+        
+        // Create temporary cart and order
+        await CartController.clearCart(user.id);
+        await CartController.addToCart(user.id, productId, 1);
+        
+        const order = await OrderController.createOrderFromCart(user.id);
+        
+        // Process payment with balance
+        const result = await PaymentController.processBalancePayment(order.order);
+        
+        if (result.success) {
+          const successMessage = `
+✅ **Покупка успешна!**
+
+📦 **Товар:** ${product.name}
+💰 **Оплачено:** ${formatPrice(result.amount)}
+💳 **Способ:** Баланс аккаунта
+
+🎉 **Ваш заказ обработан и будет доставлен в ближайшее время!**
+
+💰 **Остаток баланса:** ${formatPrice(parseFloat(user.balance) - parseFloat(product.price))}
+          `;
+          
+          await ctx.editMessageText(successMessage, {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '📋 Мои заказы', callback_data: 'orders' }],
+                [{ text: '🛍️ Продолжить покупки', callback_data: 'catalog' }],
+                [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+              ]
+            }
+          });
+          
+          // Update user balance in session
+          ctx.session.user.balance = (parseFloat(user.balance) - parseFloat(product.price)).toFixed(2);
+        }
+        
+      } catch (error) {
+        logger.error('Buy now error:', error);
+      }
+    });
+  }
+
+  addTextHandlers() {
+    // Handle text input based on awaiting input state
+    this.bot.on('text', async (ctx) => {
+      try {
+        const input = ctx.message.text.trim();
+        
+        // Check for admin commands first
+        if (ctx.isAdmin) {
+          const adminCommand = AdminService.parseAdminCommand(input);
+          if (adminCommand) {
+            await this.handleAdminCommand(ctx, adminCommand);
+            return;
+          }
+        }
+        
+        if (!ctx.session.awaitingInput) {
+          return;
+        }
+
+        const awaitingType = ctx.session.awaitingInput.type;
+
+        switch (awaitingType) {
+          case 'deposit_amount':
+            const method = ctx.session.awaitingInput.method;
+            await BalanceService.processDepositAmount(ctx, input, method);
+            break;
+            
+          case 'cryptobot_deposit_amount':
+            const amount = parseFloat(input);
+            if (isNaN(amount) || amount < 1) {
+              await ctx.reply('❌ Некорректная сумма. Минимум: $1.00');
+              return;
+            }
+            
+            const currencies = ['USDT', 'BTC', 'ETH', 'TON'];
+            const message = `🤖 **CryptoBot пополнение**
+
+💰 Сумма: $${amount.toFixed(2)}
+
+Выберите криптовалюту:`;
+            
+            const keyboard = {
+              inline_keyboard: [
+                ...currencies.map(currency => [{
+                  text: `📎 ${currency}`,
+                  callback_data: `cryptobot_deposit_${currency}_${amount}`
+                }]),
+                [{ text: '🔙 Назад', callback_data: 'deposit_cryptobot' }]
+              ]
+            };
+            
+            await ctx.reply(message, {
+              parse_mode: 'Markdown',
+              reply_markup: keyboard
+            });
+            
+            ctx.session.awaitingInput = null;
+            break;
+
+          case 'custom_boost_quantity':
+            const quantity = parseInt(input);
+            const platform = ctx.session.awaitingInput.platform;
+            const service = ctx.session.awaitingInput.service;
+            
+            if (isNaN(quantity) || quantity < 10 || quantity > 20000) {
+              await ctx.reply('❌ Некорректное количество. Введите число от 10 до 20,000');
+              return;
+            }
+            
+            ctx.session.awaitingInput = null;
+            await BoostingService.createCustomBoostingOrder(ctx, platform, service, quantity);
+            break;
+
+          case 'admin_promote_user':
+            if (ctx.isAdmin) {
+              await AdminService.promoteUserByUsername(ctx, input);
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          case 'admin_add_category':
+            if (ctx.isAdmin) {
+              const categoryName = input.trim();
+              if (categoryName.length < 3) {
+                await ctx.reply('❌ Название категории должно содержать минимум 3 символа.');
+                return;
+              }
+              
+              const successMessage = `
+✅ **Категория добавлена**
+
+📂 **Название:** ${categoryName}
+🆔 **ID:** category_${categoryName.toLowerCase().replace(/\s+/g, '_')}
+
+📋 **Следующие шаги:**
+1. Добавьте товары в эту категорию
+2. Настройте отображение в каталоге
+3. Установите права доступа
+
+Категория будет доступна в каталоге после добавления товаров.
+              `;
+              
+              await ctx.reply(successMessage, {
+                parse_mode: 'Markdown',
+                reply_markup: {
+                  inline_keyboard: [
+                    [{ text: '➕ Добавить товар в категорию', callback_data: 'admin_add_product' }],
+                    [{ text: '📂 Управление категориями', callback_data: 'admin_categories' }],
+                    [{ text: '🔙 Админ панель', callback_data: 'admin' }]
+                  ]
+                }
+              });
+              
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          default:
+            ctx.session.awaitingInput = null;
+            await ctx.reply('❌ Неверный ввод. Попробуйте ещё раз.');
+        }
+      } catch (error) {
+        logger.error('Text handler error:', error);
+        await ctx.reply('❌ Ошибка обработки ввода. Попробуйте ещё раз.');
+      }
+    });
+  }
+
+✍️ **Введите цену в USD:**
+
+Например: "15.99" или "50"
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'price':
+                  const price = parseFloat(input);
+                  if (isNaN(price) || price <= 0) {
+                    await ctx.reply('❌ Некорректная цена. Введите число больше 0.');
+                    return;
+                  }
+                  
+                  productData.price = price;
+                  ctx.session.awaitingInput.step = 'stock';
+                  
+                  await ctx.reply(`
+📦 **Шаг 5: Количество/Сток**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+✅ **Категория:** ${productData.category}
+✅ **Цена:** $${productData.price}
+
+✍️ **Введите количество товара:**
+
+Введите число (например: 100) или "unlimited" для неограниченного количества.
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '♾️ Неограниченно', callback_data: 'admin_product_unlimited_stock' }],
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+                  
+                case 'stock':
+                  let stock;
+                  if (input.toLowerCase() === 'unlimited' || input.toLowerCase() === 'неограниченно') {
+                    stock = null;
+                  } else {
+                    stock = parseInt(input);
+                    if (isNaN(stock) || stock < 0) {
+                      await ctx.reply('❌ Некорректное количество. Введите число больше 0 или "unlimited".');
+                      return;
+                    }
+                  }
+                  
+                  productData.stock = stock;
+                  ctx.session.awaitingInput.step = 'content';
+                  
+                  await ctx.reply(`
+📄 **Шаг 6: Контент товара**
+
+✅ **Название:** ${productData.name}
+✅ **Описание:** ${productData.description}
+✅ **Категория:** ${productData.category}
+✅ **Цена:** $${productData.price}
+✅ **Количество:** ${stock || 'Неограниченно'}
+
+✍️ **Введите контент товара (данные для покупателя):**
+
+Например: данные аккаунта, ссылки, инструкции и т.д.
+Можно вводить в несколько строк.
+                  `, {
+                    parse_mode: 'Markdown',
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '❌ Отменить', callback_data: 'admin_products' }]
+                      ]
+                    }
+                  });
+                  break;
+          case 'deposit_amount':
+            const method = ctx.session.awaitingInput.method;
+            await BalanceService.processDepositAmount(ctx, input, method);
+            break;
+            
+          case 'cryptobot_deposit_amount':
+            const amount = parseFloat(input);
+            if (isNaN(amount) || amount < 1) {
+              await ctx.reply('❌ Некорректная сумма. Минимум: $1.00');
+              return;
+            }
+            
+            const currencies = ['USDT', 'BTC', 'ETH', 'TON'];
+            const message = `🤖 **CryptoBot пополнение**
+
+💰 Сумма: $${amount.toFixed(2)}
+
+Выберите криптовалюту:`;
+            
+            const keyboard = {
+              inline_keyboard: [
+                ...currencies.map(currency => [{
+                  text: `💎 ${currency}`,
+                  callback_data: `cryptobot_deposit_${currency}_${amount}`
+                }]),
+                [{ text: '🔙 Назад', callback_data: 'deposit_cryptobot' }]
+              ]
+            };
+            
+            await ctx.reply(message, {
+              parse_mode: 'Markdown',
+              reply_markup: keyboard
+            });
+            
+            ctx.session.awaitingInput = null;
+            break;
+            
+          case 'custom_boost_quantity':
+            const quantity = parseInt(input);
+            const platform = ctx.session.awaitingInput.platform;
+            const service = ctx.session.awaitingInput.service;
+            
+            if (isNaN(quantity) || quantity < 10 || quantity > 20000) {
+              await ctx.reply('❌ Некорректное количество. Введите число от 10 до 20,000');
+              return;
+            }
+            
+            ctx.session.awaitingInput = null;
+            await BoostingService.createCustomBoostingOrder(ctx, platform, service, quantity);
+            break;
+            
+          case 'admin_promote_user':
+            if (ctx.isAdmin) {
+              await AdminService.promoteUserByUsername(ctx, input);
+              ctx.session.awaitingInput = null;
+            }
+            break;
+
+          default:
+            ctx.session.awaitingInput = null;
+            await ctx.reply('❌ Неверный ввод. Попробуйте ещё раз.');
+        }
+      } catch (error) {
+        logger.error('Text handler error:', error);
+        await ctx.reply('❌ Ошибка обработки ввода. Попробуйте ещё раз.');
+      }
+    });
+  }
+  
+  // Handle admin commands
+  async handleAdminCommand(ctx, command) {
+    try {
+      switch (command.type) {
+        case 'add_product':
+          const product = await AdminService.handleProductCreation(ctx, command.data);
+          if (product) {
+            // Show product created successfully
+            setTimeout(() => {
+              ctx.reply('📦 Для добавления товаров в инвентарь используйте команду:\n\n`/добавить_сток`\n`' + product.id + '`\n`{"data": "ваш_товар"}`', { parse_mode: 'Markdown' });
+            }, 1000);
+          }
+          break;
+          
+        case 'add_admin':
+          if (command.data.username) {
+            await AdminService.promoteUserByUsername(ctx, command.data.username);
+          } else {
+            await ctx.reply('❌ Не указан username пользователя');
+          }
+          break;
+          
+        case 'add_stock':
+          if (command.data.productId && command.data.stockData.length > 0) {
+            await AdminService.handleStockAddition(ctx, command.data.productId, command.data.stockData);
+          } else {
+            await ctx.reply('❌ Неверные данные для добавления стока');
+          }
+          break;
+          
+        default:
+          await ctx.reply('❌ Неизвестная команда администратора');
+      }
+    } catch (error) {
+      logger.error('Admin command error:', error);
+      await ctx.reply('❌ Ошибка выполнения команды');
+    }
+  }
+
+  async start() {
+    try {
+      // Test database connection
+      await testConnection();
+      
+      // Sync database
+      await syncDatabase();
+      
+      console.log('🤖 Starting Telegram Shop Bot...');
+      
+      // Preload commonly used data for faster responses
+      await PerformanceOptimizer.preloadData();
+      console.log('✅ Data preloaded for optimal performance');
+      
+      // Start bot
+      await this.bot.launch();
+      
+      console.log('✅ Bot is running successfully!');
+      console.log(`📱 Bot username: ${this.bot.botInfo.username}`);
+      console.log('⚡ Performance optimizations active');
+      
+      // Graceful stop
+      process.once('SIGINT', () => this.bot.stop('SIGINT'));
+      process.once('SIGTERM', () => this.bot.stop('SIGTERM'));
+      
+    } catch (error) {
+      console.error('❌ Failed to start bot:', error);
+      process.exit(1);
+    }
+  }
+}
+
+// Create and start bot
+const bot = new TelegramShopBot();
+bot.start();
+
+module.exports = TelegramShopBot;

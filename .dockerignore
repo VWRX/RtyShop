@@ -1,0 +1,9 @@
+node_modules
+npm-debug.log
+.git
+.env.local
+*.md
+.gitignore
+README.md
+logs/*
+database/*.db-journal

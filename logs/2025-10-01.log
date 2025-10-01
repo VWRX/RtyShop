@@ -1,0 +1,76 @@
+{"timestamp":"2025-10-01T05:11:15.793Z","level":"info","message":"User 3 performed action: registration","data":{"telegram_id":8309279443,"username":"LimarGarant","first_name":"Limar Garant","language":"ru"}}
+{"timestamp":"2025-10-01T05:18:01.705Z","level":"info","message":"User 4 performed action: registration","data":{"telegram_id":8486597211,"username":"MaxVoennik","first_name":"Максим Комиссариат","language":"ru"}}
+{"timestamp":"2025-10-01T05:18:23.745Z","level":"info","message":"Notification sent to user 4: currency_updated","data":null}
+{"timestamp":"2025-10-01T05:25:33.961Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:25:34.932Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:25:34.937Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:25:34.940Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:30:26.449Z","level":"error","message":"Category handler error:","data":{"response":{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"},"on":{"method":"editMessageText","payload":{"chat_id":7514274406,"message_id":62,"reply_markup":{"inline_keyboard":[[{"text":"🔥 Популярные соц.сети","callback_data":"category_popular_social","hide":false}],[{"text":"⭐ Telegram Stars","callback_data":"category_telegram_stars","hide":false}],[{"text":"📈 Накрутка соц.сетей","callback_data":"category_social_boosting","hide":false}],[{"text":"━━━━ Аккаунты ━━━━","callback_data":"separator_accounts","hide":false}],[{"text":"📱 Номера телефонов","callback_data":"category_phone_numbers","hide":false}],[{"text":"📸 Instagram аккаунты","callback_data":"category_instagram_accounts","hide":false}],[{"text":"💬 WhatsApp","callback_data":"category_whatsapp_accounts","hide":false},{"text":"🔍 Google","callback_data":"category_google_accounts","hide":false}],[{"text":"📘 Facebook","callback_data":"category_facebook_accounts","hide":false},{"text":"🐦 Twitter/X","callback_data":"category_twitter_accounts","hide":false}],[{"text":"💼 LinkedIn","callback_data":"category_linkedin_accounts","hide":false},{"text":"🎵 TikTok","callback_data":"category_tiktok_accounts","hide":false}],[{"text":"📺 YouTube","callback_data":"category_youtube_accounts","hide":false},{"text":"🎮 Discord","callback_data":"category_discord_accounts","hide":false}],[{"text":"✉️ Telegram","callback_data":"category_telegram_accounts","hide":false},{"text":"📌 Pinterest","callback_data":"category_pinterest_accounts","hide":false}],[{"text":"📱 Snapchat","callback_data":"category_snapchat_accounts","hide":false},{"text":"🔗 VK","callback_data":"category_vk_accounts","hide":false}],[{"text":"🔄 Другие услуги","callback_data":"category_other","hide":false}],[{"text":"🔙 Назад в меню","callback_data":"main_menu","hide":false}]]},"text":"📦 VK ACCOUNTS\n\nNo products available in this category."}}}}
+{"timestamp":"2025-10-01T05:30:28.505Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:30:28.507Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:30:28.514Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:30:28.521Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:30:28.527Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:30:28.530Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:30:28.535Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:30:28.540Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:30:28.545Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:30:28.549Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:30:29.318Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:30:29.322Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:30:29.323Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:30:29.326Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:30:29.330Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:30:29.334Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:30:29.348Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:30:29.354Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:30:29.357Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:30:29.360Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:30:29.365Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:30:29.366Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:30:29.431Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:30:29.435Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:30:29.437Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:34:45.482Z","level":"info","message":"✅ Loaded cached exchange rates (163 currencies)","data":null}
+{"timestamp":"2025-10-01T05:34:45.483Z","level":"info","message":"🔄 Updating exchange rates from API...","data":null}
+{"timestamp":"2025-10-01T05:34:46.248Z","level":"info","message":"✅ Primary API response received","data":null}
+{"timestamp":"2025-10-01T05:34:46.252Z","level":"info","message":"💾 Exchange rates cached successfully","data":null}
+{"timestamp":"2025-10-01T05:34:46.254Z","level":"info","message":"✅ Updated 163 exchange rates","data":null}
+{"timestamp":"2025-10-01T05:35:04.202Z","level":"error","message":"User middleware error:","data":{"response":{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities: Can't find end of the entity starting at byte offset 2554"},"on":{"method":"editMessageText","payload":{"chat_id":7514274406,"message_id":69,"parse_mode":"Markdown","reply_markup":{"inline_keyboard":[[{"text":"🔙 Назад к админке","callback_data":"admin"}]]},"text":"\n🔧 **Команды администратора:**\n\n**👑 Назначить администратора:**\n`/добавить_админа`\n`username`\n\n**📦 Добавить товар:**\n`/добавить_товар`\n`название: Название товара`\n`описание: Описание товара`\n`категория: phone_numbers`\n`цена: 10.50`\n`страна: USA`\n\n**📦 Добавить сток (товары):**\n`/добавить_сток`\n`ID_товара`\n`{\"data\": \"товар1\"}`\n`{\"data\": \"товар2\"}`\n\n**📂 Доступные категории:**\n\n**🔥 Популярные соц.сети:**\n• popular_social - Популярные соц.сети\n• instagram_premium - Instagram премиум\n• tiktok_verified - TikTok верифицированные\n• twitter_verified - Twitter/X с галочкой\n• youtube_monetized - YouTube монетизация\n• facebook_business - Facebook бизнес\n• linkedin_premium - LinkedIn профи\n\n**⭐ Telegram Stars:**\n• telegram_stars - Telegram Stars\n\n**📈 Накрутка соц.сетей:**\n• social_boosting - Накрутка соц.сетей\n• instagram_boost - Instagram накрутка\n• tiktok_boost - TikTok накрутка\n• youtube_boost - YouTube накрутка\n• twitter_boost - Twitter/X накрутка\n• facebook_boost - Facebook накрутка\n• telegram_boost - Telegram накрутка\n• vk_boost - VK накрутка\n• twitch_boost - Twitch накрутка\n\n**🔐 Аккаунты:**\n• phone_numbers - Номера телефонов\n• instagram_accounts - Instagram аккаунты  \n• whatsapp_accounts - WhatsApp аккаунты\n• google_accounts - Google аккаунты\n• facebook_accounts - Facebook аккаунты\n• twitter_accounts - Twitter аккаунты\n• linkedin_accounts - LinkedIn аккаунты\n• tiktok_accounts - TikTok аккаунты\n• youtube_accounts - YouTube аккаунты\n• discord_accounts - Discord аккаунты\n• telegram_accounts - Telegram аккаунты\n• pinterest_accounts - Pinterest аккаунты\n• snapchat_accounts - Snapchat аккаунты\n• vk_accounts - VK аккаунты\n• other - Другие услуги\n\n**Примеры:**\n`/добавить_админа`\n`testuser`\n\n`/добавить_товар`\n`название: USA номера`\n`описание: Качественные номера США`\n`категория: phone_numbers`\n`цена: 2.50`\n`страна: USA`\n    "}}}}
+{"timestamp":"2025-10-01T10:05:23.297Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:05:23.331Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:05:23.332Z","level":"error","message":"Failed to start bot:","data":{}}
+{"timestamp":"2025-10-01T10:05:37.468Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:05:37.497Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:05:37.498Z","level":"error","message":"Failed to start bot:","data":{}}
+{"timestamp":"2025-10-01T10:05:50.485Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:05:50.514Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:05:50.515Z","level":"error","message":"Failed to start bot:","data":{}}
+{"timestamp":"2025-10-01T10:06:14.692Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:06:14.721Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:06:14.722Z","level":"info","message":"Currency service ready","data":null}
+{"timestamp":"2025-10-01T10:07:21.482Z","level":"error","message":"Profile action error:","data":{}}
+{"timestamp":"2025-10-01T10:07:26.464Z","level":"error","message":"Profile action error:","data":{}}
+{"timestamp":"2025-10-01T10:09:26.415Z","level":"error","message":"Failed to start bot:","data":{"response":{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"},"on":{"method":"getUpdates","payload":{"timeout":50,"offset":852719680,"allowed_updates":[]}}}}
+{"timestamp":"2025-10-01T10:16:26.678Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:16:26.718Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:16:26.719Z","level":"info","message":"Currency service ready","data":null}
+{"timestamp":"2025-10-01T10:20:17.241Z","level":"error","message":"Failed to start bot:","data":{"response":{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"},"on":{"method":"getUpdates","payload":{"timeout":50,"offset":852719684,"allowed_updates":[]}}}}
+{"timestamp":"2025-10-01T10:29:33.540Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:29:33.564Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:29:33.565Z","level":"info","message":"Currency service ready","data":null}
+{"timestamp":"2025-10-01T10:29:34.166Z","level":"info","message":"Webhook cleaned up","data":null}
+{"timestamp":"2025-10-01T10:29:42.689Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T10:29:44.022Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T10:29:48.252Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T10:29:53.890Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T10:36:02.147Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T10:36:02.191Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T10:36:02.192Z","level":"info","message":"Currency service ready","data":null}
+{"timestamp":"2025-10-01T10:36:02.726Z","level":"info","message":"Webhook cleaned up","data":null}
+{"timestamp":"2025-10-01T10:36:03.457Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T10:36:13.373Z","level":"error","message":"Shop action error:","data":{}}
+{"timestamp":"2025-10-01T13:11:34.730Z","level":"info","message":"Database connection successful","data":null}
+{"timestamp":"2025-10-01T13:11:34.745Z","level":"info","message":"Database models synchronized","data":null}
+{"timestamp":"2025-10-01T13:11:34.745Z","level":"info","message":"Currency service ready","data":null}
+{"timestamp":"2025-10-01T13:11:35.248Z","level":"info","message":"Webhook cleaned up","data":null}
